@@ -1757,8 +1757,10 @@ let activityErrorShown=false;
 
 let allRegisteredUsers=[];
 let signals=[];
-let stats=JSON.parse(localStorage.getItem("armando_signal_stats")||'{"answered":0,"points":0,"exams":0,"lastExam":null}');
-let wrongSignalIds=new Set(JSON.parse(localStorage.getItem("armando_wrong_signals")||"[]"));
+function gcEmptyProgress(){return {answered:0,points:0,exams:0,lastExam:null};}
+let gcProgressOwner=null;
+let stats=gcEmptyProgress();
+let wrongSignalIds=new Set();
 let current=null;
 let learnNumber=0;
 let learnDone=false;
@@ -1809,11 +1811,53 @@ let learnCategoriesOpen=false;
 let examCategoriesOpen=false;
 let userRole="user";
 
-function saveLocalProgress(){
-  localStorage.setItem("armando_signal_stats",JSON.stringify(stats));
-  localStorage.setItem("armando_wrong_signals",JSON.stringify([...wrongSignalIds]));
+function gcProgressKey(id){
+  return typeof id==="string"&&/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id)
+    ? "gleiscampus.progress.v1:"+id.toLowerCase() : null;
+}
+function gcShowProgress(){
   if($("wrongCount"))$("wrongCount").textContent=wrongSignalIds.size;
   renderLearningStats();
+}
+function gcSetProgressOwner(id){
+  const key=gcProgressKey(id);
+  if(gcProgressOwner===key)return;
+  gcProgressOwner=key;stats=gcEmptyProgress();wrongSignalIds=new Set();
+  current=null;learnNumber=0;learnDone=false;learnChoiceSets=[];
+  for(const id of ["learnShort","learnLong","learnMeaning","examShort","examLong","examMeaning"]){
+    if($(id))$(id).value="";
+  }
+  for(const id of ["learnFeedback","examFeedback","examResult"]){
+    if($(id)){$(id).hidden=true;$(id).textContent="";}
+  }
+  $("nextLearn").hidden=true;$("learnCounter").textContent="Frage 0";$("learnProgress").style.width="0%";
+  examStopClock();examQuestions=[];examIndex=0;examCorrect=0;examStartedAt=0;examAnswered=false;
+  $("examArea").hidden=true;$("examConfig").hidden=false;$("examProgress").style.width="0%";
+  if(key){
+    // Historical browser-wide data has no verified owner. Never assign it to the next login.
+    try{
+      const data=JSON.parse(localStorage.getItem(key)||"null");
+      if(data?.version===1&&data.stats&&Array.isArray(data.wrongSignalIds)){
+        const nonNegative=value=>Number.isSafeInteger(value)&&value>=0?value:0;
+        stats.answered=nonNegative(data.stats.answered);
+        stats.points=Math.min(stats.answered,nonNegative(data.stats.points));
+        stats.exams=nonNegative(data.stats.exams);
+        const r=data.stats.lastExam;
+        if(r&&typeof r.date==="string"&&Number.isFinite(Date.parse(r.date))&&
+          Number.isSafeInteger(r.correct)&&r.correct>=0&&Number.isSafeInteger(r.total)&&r.total>0&&r.correct<=r.total){
+          stats.lastExam={correct:r.correct,total:r.total,percentage:Math.round(r.correct/r.total*100),date:r.date};
+        }
+        wrongSignalIds=new Set(data.wrongSignalIds.filter(x=>typeof x==="string"||Number.isSafeInteger(x)));
+      }
+    }catch{}
+  }
+  gcShowProgress();
+}
+function saveLocalProgress(){
+  const key=gcProgressKey(currentUser?.id);
+  if(!key||key!==gcProgressOwner)return;
+  try{localStorage.setItem(key,JSON.stringify({version:1,stats,wrongSignalIds:[...wrongSignalIds]}));}catch{}
+  gcShowProgress();
 }
 
 function gcScrollBehavior(){
@@ -1959,6 +2003,7 @@ async function handleLogin(event){
     const {data,error}=await _supabase.auth.signInWithPassword({email,password});
     if(error)return notify("Login fehlgeschlagen: "+error.message);
     currentUser=data.user;
+    gcSetProgressOwner(currentUser?.id);
     initUserSession();
     notify("Erfolgreich angemeldet!");
   }catch{
@@ -1990,6 +2035,11 @@ async function handleRegister(){
 }
 
 async function handleLogout(message="Erfolgreich abgemeldet."){
+  await _supabase.auth.signOut();
+  gcClearSignedInState();
+  notify(typeof message==="string"?message:"Erfolgreich abgemeldet.");
+}
+function gcClearSignedInState(){
   gcClearHomeworkOverview();
   gcClearTrainerReviewQueue();
   if(activityInterval){
@@ -1997,8 +2047,7 @@ async function handleLogout(message="Erfolgreich abgemeldet."){
     activityInterval=null;
   }
 
-  await _supabase.auth.signOut();
-  currentUser=null;gcAccountIsAdmin=false;userRole="user";renderRoleTutorial();
+  currentUser=null;gcSetProgressOwner(null);gcAccountIsAdmin=false;userRole="user";renderRoleTutorial();
   if(friendRefreshTimer){clearInterval(friendRefreshTimer);friendRefreshTimer=null;}
   confirmedFriendEmails=[];
   signals=[];
@@ -2012,7 +2061,6 @@ async function handleLogout(message="Erfolgreich abgemeldet."){
   gcForgetRecovery();
   $("loginPassword").value="";
   $("gcEmailForm").reset();$("gcAccountPasswordForm").reset();
-  notify(typeof message==="string"?message:"Erfolgreich abgemeldet.");
 }
 
 
@@ -2151,6 +2199,7 @@ async function checkSession(){
   }
   if(session){
     currentUser=session.user;
+    gcSetProgressOwner(currentUser?.id);
     initUserSession();
   }
 }
@@ -4923,6 +4972,13 @@ function init(){
     examStopClock();examQuestions=[];examAnswered=false;
     $("examArea").hidden=true;$("examConfig").hidden=false;$("examResult").hidden=true;
     notify("Prüfung abgebrochen.");
+  });
+  _supabase.auth.onAuthStateChange((event,session)=>{
+    if(!currentUser)return;
+    if(event==="SIGNED_OUT"||(event==="SIGNED_IN"&&session?.user?.id&&session.user.id!==currentUser.id)){
+      // The SDK may synchronize auth across tabs; never display the stale tab's learning state.
+      gcClearSignedInState();
+    }
   });
   $("submitExam").addEventListener("click",submitExamAnswer);
   $("examNext").addEventListener("click",()=>{examIndex++;renderExamQuestion();});
