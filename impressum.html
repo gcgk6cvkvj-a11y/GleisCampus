@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Impressum | Gleis Campus</title>
+<meta name="robots" content="noindex, follow">
+<style>
+*{box-sizing:border-box}body{margin:0;display:grid;place-items:start center;padding:clamp(16px,5vw,48px);background:#101722;color:#eef6ff;font:1rem/1.6 system-ui,sans-serif}
+main{width:min(100%,40rem);padding:clamp(16px,5vw,36px);background:#172332;border:1px solid #405a74;border-radius:1rem}
+h1{margin-top:0}a{color:#8ed6ff}a:focus-visible,button:focus-visible{outline:2px solid #eef6ff;outline-offset:4px}address{font-style:normal}button{font:inherit;padding:.35em .65em}
+</style>
+</head>
+<body><main>
+<h1>Impressum</h1>
+<p>Gleis Campus</p>
+<p id="status" role="status">Die Anbieterangaben werden geladen.</p>
+<address id="details" hidden></address>
+<p><strong>E-Mail:</strong> <a href="mailto:gleiscampus@outlook.de">gleiscampus@outlook.de</a></p>
+<button type="button" id="retry" hidden>Erneut laden</button>
+<noscript><p>Bitte aktiviere JavaScript, um die Anschrift anzuzeigen.</p></noscript>
+<p><a href="./">Zurück zu Gleis Campus</a></p>
+</main>
+<script>
+"use strict";
+const endpoint="https://iefvluyvbiusrbccoaju.supabase.co/functions/v1/gleiscampus-impressum";
+const publicAnonKey="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImllZnZsdXl2Yml1c3JiY2NvYWp1Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ0ODY0NDIsImV4cCI6MjExMDA2MjQ0Mn0.Em_bZRx1IvrW0aqu3DUArk1kiuPoosNUzQHa2HiZn_M";
+const status=document.getElementById("status");
+const details=document.getElementById("details");
+const retry=document.getElementById("retry");
+async function showImpressum(){
+  retry.hidden=true;
+  details.hidden=true;
+  status.hidden=false;
+  status.textContent="Die Anbieterangaben werden geladen.";
+  const ctl=new AbortController();
+  const timer=setTimeout(()=>ctl.abort(),6000);
+  try{
+    const response=await fetch(endpoint,{headers:{apikey:publicAnonKey,Authorization:"Bearer "+publicAnonKey},credentials:"omit",cache:"no-store",signal:ctl.signal});
+    if(!response.ok)throw Error("Angaben nicht verfügbar");
+    const info=await response.json();
+    const lines=["name","street","city","country"].map(k=>info[k]);
+    if(lines.some(v=>typeof v!=="string"||!v.trim()))throw Error("Angaben unvollständig");
+    details.replaceChildren();
+    for(const [i,line] of lines.entries()){
+      if(i)details.append(document.createElement("br"));
+      details.append(document.createTextNode(line));
+    }
+    details.hidden=false;
+    status.hidden=true;
+  }catch{
+    status.textContent="Die Anschrift konnte gerade nicht angezeigt werden. Bitte lade die Angaben erneut.";
+    retry.hidden=false;
+  }finally{clearTimeout(timer);}
+}
+retry.addEventListener("click",showImpressum);
+showImpressum();
+</script>
+</body></html>
