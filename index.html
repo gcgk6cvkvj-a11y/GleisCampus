@@ -1500,14 +1500,10 @@ body:has(#authPanel:not([hidden])) #mainNav{display:none!important}
 
   <div class="panel" id="adminStatsPanel" hidden>
     <div class="row" style="align-items:center;">
-      <div><h2 style="margin-bottom:4px;">📈 Nutzerstatistik</h2></div>
+      <div><h2 style="margin-bottom:4px;">📈 Registrierte Konten</h2></div>
       <button type="button" id="refreshAdminStats" style="flex:0 0 auto;">↻</button>
     </div>
     <div class="stat-grid" style="margin-top:14px;">
-      <div class="stat">Gerade online<strong id="adminOnline">–</strong></div>
-      <div class="stat">Heute aktiv<strong id="adminToday">–</strong></div>
-      <div class="stat">7 Tage<strong id="adminWeek">–</strong></div>
-      <div class="stat">30 Tage<strong id="adminMonth">–</strong></div>
       <div class="stat">Registriert<strong id="adminTotal">–</strong></div>
     </div>
   </div>
@@ -1727,8 +1723,6 @@ const $=id=>document.getElementById(id);
 
 let gcAccountIsAdmin=false;
 let currentUser=null;
-let activityInterval=null;
-let activityErrorShown=false;
 
 let allRegisteredUsers=[];
 let signals=[];
@@ -1858,49 +1852,6 @@ function renderLearningStats(){
 }
 
 /* =====================================================
-   NUTZERAKTIVITÄT
-   ===================================================== */
-
-async function updateLastSeen(){
-  if(!currentUser)return;
-
-  try{
-    const {error}=await _supabase
-      .from("user_profiles")
-      .update({last_seen:new Date().toISOString()})
-      .eq("id",currentUser.id);
-
-    if(error){
-      console.error("Aktivität konnte nicht gespeichert werden:",error);
-
-      if(!activityErrorShown){
-        activityErrorShown=true;
-        notify("Aktivität konnte nicht gespeichert werden. Bitte Datenbankrechte prüfen.");
-      }
-    }else{
-      activityErrorShown=false;
-    }
-  }catch(err){
-    console.error("Fehler bei der Aktivitätserfassung:",err);
-  }
-}
-
-function startActivityTracking(){
-  if(activityInterval){
-    clearInterval(activityInterval);
-    activityInterval=null;
-  }
-
-  updateLastSeen();
-
-  activityInterval=setInterval(()=>{
-    if(document.visibilityState==="visible"){
-      updateLastSeen();
-    }
-  },60000);
-}
-
-/* =====================================================
    ADMIN-NUTZERSTATISTIK
    ===================================================== */
 
@@ -1908,10 +1859,6 @@ async function loadAdminStats(){
   if(!gcAccountIsAdmin)return;
 
   const ids=[
-    "adminOnline",
-    "adminToday",
-    "adminWeek",
-    "adminMonth",
     "adminTotal"
   ];
 
@@ -1930,10 +1877,6 @@ async function loadAdminStats(){
 
     if(!s)throw new Error("Keine Statistikdaten erhalten.");
 
-    $("adminOnline").textContent=s.online_now??0;
-    $("adminToday").textContent=s.active_today??0;
-    $("adminWeek").textContent=s.active_7_days??0;
-    $("adminMonth").textContent=s.active_30_days??0;
     $("adminTotal").textContent=s.total_registered??0;
 
   }catch(err){
@@ -1943,7 +1886,7 @@ async function loadAdminStats(){
       if($(id))$(id).textContent="–";
     });
 
-    notify("Nutzerstatistik konnte nicht geladen werden: "+err.message);
+    notify("Anzahl registrierter Konten konnte nicht geladen werden: "+err.message);
   }
 }
 
@@ -2017,11 +1960,6 @@ async function handleLogout(message="Erfolgreich abgemeldet."){
 function gcClearSignedInState(){
   gcClearHomeworkOverview();
   gcClearTrainerReviewQueue();
-  if(activityInterval){
-    clearInterval(activityInterval);
-    activityInterval=null;
-  }
-
   currentUser=null;gcSetProgressOwner(null);gcAccountIsAdmin=false;userRole="user";renderRoleTutorial();
   if(friendRefreshTimer){clearInterval(friendRefreshTimer);friendRefreshTimer=null;}
   confirmedFriendEmails=[];
@@ -2194,11 +2132,6 @@ async function initUserSession(){
   $("logoutBtn").style.display="block";
   $("sidebarUserEmail").textContent="Angemeldet als: "+(currentUser?.email||"");
   showPage("learningHub");
-
-  // Aktivität des angemeldeten Nutzers erfassen
-
-
-  startActivityTracking();
 
   const admin=gcAccountIsAdmin;
   if($("adminStatsPanel"))$("adminStatsPanel").hidden=!admin;
@@ -4465,13 +4398,6 @@ function initEvents(){
   // Der Aktualisieren-Button lädt jetzt die Nutzerstatistik
   $("refreshAdminStats").addEventListener("click",loadAdminStats);
 }
-
-/* Aktivität nach Rückkehr in die App aktualisieren */
-document.addEventListener("visibilitychange",()=>{
-  if(document.visibilityState==="visible"&&currentUser){
-    updateLastSeen();
-  }
-});
 
 /* ===== REPARATUR: KATEGORIEN, LERNEN, BILDER ===== */
 
